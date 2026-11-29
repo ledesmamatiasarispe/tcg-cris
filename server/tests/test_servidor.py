@@ -50,11 +50,11 @@ def test_partida_online_entre_dos():
         assert fin["partida"]["terminada"] and fin["partida"]["gane"] is False
 
 
-def test_contra_maquina_y_reconexion():
+def test_practica_y_reconexion():
     t = cuenta("tres")
     with c.websocket_connect(f"/ws?token={t}") as w:
         esperar(w, "hola")
-        w.send_json({"t": "maquina"})
+        w.send_json({"t": "practica"})
         m = esperar(w, "estado")
         while not m["partida"]["mi_turno"]:
             m = esperar(w, "estado")
@@ -62,13 +62,16 @@ def test_contra_maquina_y_reconexion():
         esperar(w, "hola")
         m = esperar(w, "estado")
         assert m["partida"]["mi_turno"] and m["eventos"]
-        for _ in range(60):
-            if m["partida"]["terminada"]:
-                break
-            w.send_json({"t": "fin_turno"})
+        w.send_json({"t": "fin_turno"})
+        m = esperar(w, "estado")
+        while not m["partida"]["mi_turno"]:
             m = esperar(w, "estado")
-            while not m["partida"]["mi_turno"] and not m["partida"]["terminada"]:
-                m = esperar(w, "estado")
+        assert m["partida"]["memoria"] == 3           # el muñeco pasó y me dejó 3
+        w.send_json({"t": "incubar"})
+        m = esperar(w, "estado")
+        assert m["partida"]["yo"]["crianza"] is not None
+        w.send_json({"t": "rendirse"})
+        m = esperar(w, "estado")
         assert m["partida"]["terminada"]
     s = c.get("/api/yo", headers={"Authorization": f"Bearer {t}"}).json()
     assert s["perdidas"] == 1

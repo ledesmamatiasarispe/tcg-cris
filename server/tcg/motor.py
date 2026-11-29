@@ -1,28 +1,31 @@
-"""Motor del juego: el campo, los turnos y las reglas. El servidor es la única autoridad:
-los teléfonos solo piden acciones y reciben el estado.
+"""Motor base: el campo, las zonas, la memoria y los turnos. NO son las reglas finales.
 
-Reglas base:
-- Cada jugador empieza con 20 de vida, un mazo de 20 cartas y 4 cartas en la mano
-  (el que juega segundo recibe 5).
-- Al empezar tu turno: tu maná máximo sube 1 (hasta 10), se recarga, y robás una carta.
-  Si no quedan cartas en el mazo, perdés 2 de vida en su lugar.
-- Las criaturas van al campo (hasta 5 lugares). No pueden atacar el turno en que entran.
-- Cada criatura ataca una vez por turno, a una criatura rival o directo al jugador.
-  En un combate entre criaturas las dos se hacen daño.
-- Gana quien deja al rival en 0 de vida, o si el rival se rinde o abandona.
+El servidor es la única autoridad: los teléfonos piden acciones y reciben el estado.
+
+Zonas de cada jugador:
+  mazo (oculto) · mazo de huevos (oculto) · mano (oculta al rival) · escudos (ocultos)
+  crianza (una pila) · batalla (varias pilas) · descarte (a la vista)
+
+Memoria compartida (de -10 a 10), contada desde el jugador que tiene el turno:
+  - Pagar baja la memoria. Si queda por debajo de 0, el turno pasa al rival
+    con esa misma cantidad a su favor.
+  - Pasar el turno a mano deja al rival con 3.
+
+Lo que la base hace sola: robar al empezar el turno, enderezar tus pilas, cobrar
+memoria al jugar o evolucionar (y robar 1 al evolucionar), pasar el turno por memoria.
+El combate y los efectos de las cartas todavía se hacen a mano (girar, romper escudo, descartar).
 """
 from __future__ import annotations
 
 import random
 from dataclasses import dataclass, field
 
-from .cartas import CATALOGO, MAZO_INICIAL, Efecto, Instancia, Tipo
+from .cartas import CATALOGO, MAZO_HUEVOS, MAZO_PRINCIPAL, Instancia, Pila, Tipo
 
-VIDA_INICIAL = 20
-MANA_MAXIMO = 10
-LUGARES_CAMPO = 5
-MANO_MAXIMA = 10
-DANO_MAZO_VACIO = 2
+MEMORIA_MAXIMA = 10
+MEMORIA_AL_PASAR = 3
+MANO_INICIAL = 5
+ESCUDOS = 5
 
 
 class ErrorJugada(Exception):
@@ -33,21 +36,26 @@ class ErrorJugada(Exception):
 class Jugador:
     nombre: str
     mazo: list[Instancia] = field(default_factory=list)
+    huevos: list[Instancia] = field(default_factory=list)
     mano: list[Instancia] = field(default_factory=list)
-    campo: list[Instancia | None] = field(default_factory=lambda: [None] * LUGARES_CAMPO)
-    cementerio: list[Instancia] = field(default_factory=list)
-    vida: int = VIDA_INICIAL
-    mana: int = 0
-    mana_max: int = 0
+    escudos: list[Instancia] = field(default_factory=list)
+    crianza: Pila | None = None
+    batalla: list[Pila] = field(default_factory=list)
+    descarte: list[Instancia] = field(default_factory=list)
 
-    def criaturas(self) -> list[Instancia]:
-        return [c for c in self.campo if c is not None]
+    def pila(self, uid: int) -> tuple[str, Pila]:
+        if self.crianza is not None and self.crianza.uid == uid:
+            return "crianza", self.crianza
+        for p in self.batalla:
+            if p.uid == uid:
+                return "batalla", p
+        raise ErrorJugada("Esa pila no está en tu campo.")
 
-    def buscar_en_campo(self, uid: int) -> tuple[int, Instancia]:
-        for i, c in enumerate(self.campo):
-            if c is not None and c.uid == uid:
-                return i, c
-        raise ErrorJugada("Esa criatura no está en el campo.")
+    def de_mano(self, uid: int) -> Instancia:
+        for c in self.mano:
+            if c.uid == uid:
+                return c
+        raise ErrorJugada("Esa carta no está en tu mano.")
 
 
 class Partida:
@@ -55,17 +63,18 @@ class Partida:
         self.rng = random.Random(semilla)
         self.jugadores = [Jugador(nombre_a), Jugador(nombre_b)]
         for j in self.jugadores:
-            j.mazo = [Instancia(CATALOGO[i]) for i in MAZO_INICIAL]
+            j.mazo = [Instancia(CATALOGO[i]) for i in MAZO_PRINCIPAL]
+            j.huevos = [Instancia(CATALOGO[i]) for i in MAZO_HUEVOS]
             self.rng.shuffle(j.mazo)
-        self.turno = self.rng.randrange(2)   # índice del jugador que juega
+            self.rng.shuffle(j.huevos)
+            j.escudos = [j.mazo.pop() for _ in range(ESCUDOS)]
+            j.mano = [j.mazo.pop() for _ in range(MANO_INICIAL)]
+        self.turno = self.rng.randrange(2)
+        self.memoria = 0            # siempre desde el punto de vista de quien tiene el turno
         self.numero_turno = 0
         self.ganador: int | None = None
-        self.eventos: list[str] = []          # registro de lo que pasó, en texto para leer
-        for _ in range(4):
-            self._robar(0)
-            self._robar(1)
-        self._robar(1 - self.turno)           # compensación para el que juega segundo
-        self._empezar_turno()
+        self.eventos: list[str] = []
+        self._empezar_turno(robar=False)   # el primero no roba
 
     # ---------- utilidades ----------
     def rival(self, i: int) -> int:
@@ -77,44 +86,35 @@ class Partida:
     def _robar(self, i: int):
         j = self.jugadores[i]
         if not j.mazo:
-            j.vida -= DANO_MAZO_VACIO
-            self._evento(f"{j.nombre} no tiene cartas en el mazo y pierde {DANO_MAZO_VACIO} de vida.")
-            self._revisar_fin()
+            self._evento(f"{j.nombre} no puede robar: no le quedan cartas en el mazo.")
+            self._ganar(self.rival(i), f"{j.nombre} se quedó sin mazo")
             return
-        c = j.mazo.pop()
-        if len(j.mano) >= MANO_MAXIMA:
-            j.cementerio.append(c)
-            self._evento(f"{j.nombre} tiene la mano llena: {c.carta.nombre} va al cementerio.")
-        else:
-            j.mano.append(c)
+        j.mano.append(j.mazo.pop())
 
-    def _empezar_turno(self):
+    def _ganar(self, i: int, motivo: str):
+        if self.ganador is None:
+            self.ganador = i
+            self._evento(f"{motivo}. Gana {self.jugadores[i].nombre}.")
+
+    def _empezar_turno(self, robar: bool = True):
         self.numero_turno += 1
         j = self.jugadores[self.turno]
-        j.mana_max = min(MANA_MAXIMO, j.mana_max + 1)
-        j.mana = j.mana_max
-        for c in j.criaturas():
-            c.puede_atacar = True
-        self._evento(f"Turno {self.numero_turno}: juega {j.nombre}.")
-        self._robar(self.turno)
+        for p in j.batalla:
+            p.girada = False
+        self._evento(f"Turno {self.numero_turno}: juega {j.nombre}, con {self.memoria} de memoria.")
+        if robar:
+            self._robar(self.turno)
 
-    def _revisar_fin(self):
-        if self.ganador is not None:
-            return
-        for i, j in enumerate(self.jugadores):
-            if j.vida <= 0:
-                self.ganador = self.rival(i)
-                self._evento(f"{j.nombre} se quedó sin vida. Gana {self.jugadores[self.ganador].nombre}.")
-                return
+    def _pagar(self, i: int, coste: int):
+        self.memoria -= coste
+        if self.memoria < 0:
+            self._pasar(i, max(-MEMORIA_MAXIMA, self.memoria))
 
-    def _limpiar_muertas(self):
-        for j in self.jugadores:
-            for k, c in enumerate(j.campo):
-                if c is not None and c.vida <= 0:
-                    j.campo[k] = None
-                    c.vida = c.carta.vida
-                    j.cementerio.append(c)
-                    self._evento(f"{c.carta.nombre} de {j.nombre} muere.")
+    def _pasar(self, i: int, memoria_de_i: int):
+        """Pasa el turno al rival. memoria_de_i es la memoria vista por i (negativa = a favor del rival)."""
+        self.turno = self.rival(i)
+        self.memoria = -memoria_de_i
+        self._empezar_turno()
 
     def _validar_turno(self, i: int):
         if self.ganador is not None:
@@ -123,99 +123,123 @@ class Partida:
             raise ErrorJugada("No es tu turno.")
 
     # ---------- acciones ----------
-    def jugar_carta(self, i: int, uid: int, lugar: int | None = None, objetivo: int | None = None):
+    def jugar(self, i: int, uid: int, sobre: int | None = None):
+        """Juega una carta de la mano. Con `sobre` (uid de una pila), la evoluciona encima."""
         self._validar_turno(i)
-        j, r = self.jugadores[i], self.jugadores[self.rival(i)]
-        inst = next((c for c in j.mano if c.uid == uid), None)
-        if inst is None:
-            raise ErrorJugada("Esa carta no está en tu mano.")
+        j = self.jugadores[i]
+        inst = j.de_mano(uid)
         carta = inst.carta
-        if carta.coste > j.mana:
-            raise ErrorJugada(f"No te alcanza el maná: {carta.nombre} cuesta {carta.coste} y tenés {j.mana}.")
-
-        if carta.tipo == Tipo.CRIATURA:
-            libres = [k for k, c in enumerate(j.campo) if c is None]
-            if not libres:
-                raise ErrorJugada("Tu campo está lleno.")
-            if lugar is None:
-                lugar = libres[0]
-            if not (0 <= lugar < LUGARES_CAMPO) or j.campo[lugar] is not None:
-                raise ErrorJugada("Ese lugar del campo no está libre.")
+        if sobre is not None:
+            zona, pila = j.pila(sobre)
+            if not carta.puede_evolucionar_sobre(pila.arriba.carta):
+                raise ErrorJugada(f"{carta.nombre} no puede evolucionar sobre {pila.arriba.carta.nombre}: "
+                                  f"tiene que ser del nivel {carta.nivel - 1} y color {carta.color}.")
             j.mano.remove(inst)
-            j.mana -= carta.coste
-            inst.puede_atacar = False
-            j.campo[lugar] = inst
-            self._evento(f"{j.nombre} juega {carta.nombre}, ataque {carta.ataque} vida {carta.vida}, en el lugar {lugar + 1}.")
+            debajo = pila.arriba.carta.nombre
+            pila.cartas.append(inst)
+            self._evento(f"{j.nombre} evoluciona {debajo} a {carta.nombre}, nivel {carta.nivel}, "
+                         f"poder {carta.poder}, pagando {carta.coste_evolucion}.")
+            self._robar(i)
+            self._pagar(i, carta.coste_evolucion)
+            return
+        if carta.tipo == Tipo.HUEVO:
+            raise ErrorJugada("Los huevos no se juegan desde la mano.")
+        j.mano.remove(inst)
+        if carta.tipo == Tipo.OPCION:
+            j.descarte.append(inst)
+            self._evento(f"{j.nombre} usa {carta.nombre}, pagando {carta.coste}. {carta.texto}")
         else:
-            victima = None
-            if carta.necesita_objetivo:
-                if objetivo is None:
-                    raise ErrorJugada("Elegí una criatura rival como objetivo.")
-                _, victima = r.buscar_en_campo(objetivo)
-            j.mano.remove(inst)
-            j.mana -= carta.coste
-            j.cementerio.append(inst)
-            self._evento(f"{j.nombre} lanza {carta.nombre}.")
-            self._aplicar_efecto(i, carta.efecto, carta.valor, victima)
-        self._limpiar_muertas()
-        self._revisar_fin()
+            j.batalla.append(Pila([inst]))
+            self._evento(f"{j.nombre} juega {carta.nombre} a la zona de batalla, pagando {carta.coste}.")
+        self._pagar(i, carta.coste)
 
-    def _aplicar_efecto(self, i: int, efecto: Efecto, valor: int, victima: Instancia | None):
-        j, r = self.jugadores[i], self.jugadores[self.rival(i)]
-        if efecto == Efecto.DANO_RIVAL:
-            r.vida -= valor
-            self._evento(f"{r.nombre} recibe {valor} de daño. Le queda {r.vida} de vida.")
-        elif efecto == Efecto.DANO_CRIATURA and victima is not None:
-            victima.vida -= valor
-            self._evento(f"{victima.carta.nombre} recibe {valor} de daño.")
-        elif efecto == Efecto.CURAR:
-            j.vida = min(VIDA_INICIAL, j.vida + valor)
-            self._evento(f"{j.nombre} se cura. Tiene {j.vida} de vida.")
-        elif efecto == Efecto.ROBAR:
-            for _ in range(valor):
-                self._robar(i)
-            self._evento(f"{j.nombre} roba {valor} cartas.")
-
-    def atacar(self, i: int, atacante: int, objetivo: int | None):
-        """objetivo None = atacar directo al jugador rival."""
+    def incubar(self, i: int):
         self._validar_turno(i)
-        j, r = self.jugadores[i], self.jugadores[self.rival(i)]
-        _, a = j.buscar_en_campo(atacante)
-        if not a.puede_atacar:
-            raise ErrorJugada(f"{a.carta.nombre} no puede atacar todavía.")
-        a.puede_atacar = False
-        if objetivo is None:
-            r.vida -= a.carta.ataque
-            self._evento(f"{a.carta.nombre} ataca a {r.nombre} y le hace {a.carta.ataque}. Le queda {r.vida} de vida.")
+        j = self.jugadores[i]
+        if j.crianza is not None:
+            raise ErrorJugada("La zona de crianza ya está ocupada.")
+        if not j.huevos:
+            raise ErrorJugada("No te quedan huevos.")
+        j.crianza = Pila([j.huevos.pop()])
+        self._evento(f"{j.nombre} incuba {j.crianza.arriba.carta.nombre} en la zona de crianza.")
+
+    def a_batalla(self, i: int, pila: int):
+        """Mueve la pila de la zona de crianza a la de batalla (tiene que ser nivel 3 o más)."""
+        self._validar_turno(i)
+        j = self.jugadores[i]
+        zona, p = j.pila(pila)
+        if zona != "crianza":
+            raise ErrorJugada("Esa pila ya está en la zona de batalla.")
+        if p.arriba.carta.nivel < 3:
+            raise ErrorJugada("Un huevo no puede salir de la zona de crianza; primero evolucionalo.")
+        j.crianza = None
+        j.batalla.append(p)
+        self._evento(f"{j.nombre} mueve {p.arriba.carta.nombre} a la zona de batalla.")
+
+    def girar(self, i: int, pila: int):
+        self._validar_turno(i)
+        zona, p = self.jugadores[i].pila(pila)
+        if zona != "batalla":
+            raise ErrorJugada("Solo se giran las pilas de la zona de batalla.")
+        p.girada = not p.girada
+        self._evento(f"{p.arriba.carta.nombre} queda {'girada' if p.girada else 'derecha'}.")
+
+    def descartar(self, i: int, uid: int | None = None, pila: int | None = None):
+        """Manda al descarte una carta de la mano o una pila entera del campo."""
+        self._validar_turno(i)
+        j = self.jugadores[i]
+        if uid is not None:
+            inst = j.de_mano(uid)
+            j.mano.remove(inst)
+            j.descarte.append(inst)
+            self._evento(f"{j.nombre} descarta {inst.carta.nombre} de la mano.")
+        elif pila is not None:
+            zona, p = j.pila(pila)
+            if zona == "crianza":
+                j.crianza = None
+            else:
+                j.batalla.remove(p)
+            j.descarte.extend(p.cartas)
+            self._evento(f"{p.arriba.carta.nombre} de {j.nombre} va al descarte.")
         else:
-            _, d = r.buscar_en_campo(objetivo)
-            d.vida -= a.carta.ataque
-            a.vida -= d.carta.ataque
-            self._evento(f"{a.carta.nombre} ataca a {d.carta.nombre}: le hace {a.carta.ataque} y recibe {d.carta.ataque}.")
-        self._limpiar_muertas()
-        self._revisar_fin()
+            raise ErrorJugada("Falta qué descartar.")
+
+    def romper_escudo(self, i: int):
+        """Rompe el escudo de arriba del rival: se muestra y va a su descarte."""
+        self._validar_turno(i)
+        r = self.jugadores[self.rival(i)]
+        if not r.escudos:
+            self._ganar(i, f"{r.nombre} no tiene más escudos")
+            return
+        e = r.escudos.pop()
+        r.descarte.append(e)
+        self._evento(f"Se rompe un escudo de {r.nombre}: era {e.carta.nombre}. Le quedan {len(r.escudos)}.")
+
+    def ajustar_memoria(self, i: int, delta: int):
+        self._validar_turno(i)
+        self.memoria = max(-MEMORIA_MAXIMA, min(MEMORIA_MAXIMA, self.memoria + delta))
+        self._evento(f"La memoria queda en {self.memoria} para {self.jugadores[i].nombre}.")
+        if self.memoria < 0:
+            self._pasar(i, self.memoria)
 
     def terminar_turno(self, i: int):
         self._validar_turno(i)
-        self.turno = self.rival(i)
-        self._empezar_turno()
+        self._pasar(i, min(self.memoria, -MEMORIA_AL_PASAR))
 
     def rendirse(self, i: int, motivo: str = "se rinde"):
-        if self.ganador is not None:
-            return
-        self.ganador = self.rival(i)
-        self._evento(f"{self.jugadores[i].nombre} {motivo}. Gana {self.jugadores[self.ganador].nombre}.")
+        self._ganar(self.rival(i), f"{self.jugadores[i].nombre} {motivo}")
 
     # ---------- lo que ve cada jugador ----------
     def vista(self, i: int) -> dict:
-        """Estado visto por el jugador i: su mano completa, de la del rival solo la cantidad."""
         def jugador(k: int, propio: bool) -> dict:
             p = self.jugadores[k]
             d = {
-                "nombre": p.nombre, "vida": p.vida, "mana": p.mana, "mana_max": p.mana_max,
-                "mazo": len(p.mazo), "mano_cantidad": len(p.mano),
-                "campo": [c.a_dict() if c else None for c in p.campo],
-                "cementerio": [c.carta.id for c in p.cementerio],
+                "nombre": p.nombre,
+                "mazo": len(p.mazo), "huevos": len(p.huevos), "escudos": len(p.escudos),
+                "mano_cantidad": len(p.mano),
+                "crianza": p.crianza.a_dict() if p.crianza else None,
+                "batalla": [x.a_dict() for x in p.batalla],
+                "descarte": [c.a_dict() for c in p.descarte],
             }
             if propio:
                 d["mano"] = [c.a_dict() for c in p.mano]
@@ -224,6 +248,8 @@ class Partida:
             "yo": jugador(i, True),
             "rival": jugador(self.rival(i), False),
             "mi_turno": self.turno == i and self.ganador is None,
+            # memoria vista por este jugador: positiva = a su favor
+            "memoria": self.memoria if self.turno == i else -self.memoria,
             "numero_turno": self.numero_turno,
             "terminada": self.ganador is not None,
             "gane": None if self.ganador is None else self.ganador == i,

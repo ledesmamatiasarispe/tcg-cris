@@ -25,7 +25,7 @@ class LobbyActivity : AppCompatActivity() {
         buscar = p.boton("Buscar rival en línea", Colores.PRINCIPAL) {
             if (buscando) Conexion.enviar("cancelar") else Conexion.enviar("buscar")
         }
-        val maquina = p.boton("Jugar contra la máquina", Colores.CRIATURA) { Conexion.enviar("maquina") }
+        val maquina = p.boton("Mesa de práctica (solo)", Colores.CRIATURA) { Conexion.enviar("practica") }
         p.boton("Ver las cartas") { startActivity(Intent(this, CartasActivity::class.java)) }
         p.boton("Cerrar sesión", Colores.GRIS) {
             lifecycleScope.launch {

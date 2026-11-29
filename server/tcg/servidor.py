@@ -3,9 +3,14 @@
 Mensajes del teléfono al servidor (JSON, campo "t"):
   buscar              → entra a la cola para jugar contra otra persona
   cancelar            → sale de la cola
-  maquina             → empieza una partida contra la computadora
-  jugar   {uid, lugar?, objetivo?}
-  atacar  {atacante, objetivo?}   (sin objetivo = directo al jugador)
+  practica            → partida de práctica contra un muñeco que solo pasa el turno
+  jugar        {uid, sobre?}       carta de la mano a batalla (o evoluciona sobre la pila `sobre`)
+  incubar                          huevo a la zona de crianza
+  a_batalla    {pila}              de crianza a batalla
+  girar        {pila}
+  descartar    {uid} | {pila}
+  romper_escudo
+  memoria      {delta}             ajuste manual
   fin_turno
   rendirse
 Mensajes del servidor al teléfono:
@@ -25,14 +30,13 @@ from dataclasses import dataclass, field
 from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
-from . import maquina
-from .cartas import CATALOGO, MAZO_INICIAL
+from .cartas import CATALOGO, MAZO_HUEVOS, MAZO_PRINCIPAL
 from .motor import ErrorJugada, Partida
 from .usuarios import ErrorUsuario, Usuarios
 
-MAQUINA = "Máquina"
+MAQUINA = "Muñeco"
 ESPERA_RECONEXION = float(os.environ.get("TCG_ESPERA_RECONEXION", "60"))
-PAUSA_MAQUINA = float(os.environ.get("TCG_PAUSA_MAQUINA", "1.0"))
+PAUSA_MAQUINA = float(os.environ.get("TCG_PAUSA_MAQUINA", "0.5"))
 
 usuarios = Usuarios(os.environ.get("TCG_DB", os.path.join(os.path.dirname(__file__), "..", "tcg.db")))
 app = FastAPI(title="Juego TCG")
@@ -111,7 +115,7 @@ class Sala:
         i = mesa.indice(MAQUINA)
         if p.turno == i:
             await asyncio.sleep(PAUSA_MAQUINA)
-            maquina.jugar_turno(p, i)
+            p.terminar_turno(i)       # el muñeco de práctica solo pasa
             await self.publicar(mesa)
 
     async def conectar(self, nombre: str, ws: WebSocket):
@@ -165,29 +169,37 @@ class Sala:
             if nombre in self.cola:
                 self.cola.remove(nombre)
             await self.enviar(nombre, {"t": "cancelado"})
-        elif t == "maquina":
+        elif t == "practica":
             if mesa:
                 raise ErrorJugada("Ya estás en una partida.")
             if nombre in self.cola:
                 self.cola.remove(nombre)
             await self.nueva_mesa(nombre, MAQUINA)
-        elif t in ("jugar", "atacar", "fin_turno", "rendirse"):
+        elif t in ACCIONES:
             if mesa is None:
                 raise ErrorJugada("No estás en ninguna partida.")
-            p, i = mesa.partida, mesa.indice(nombre)
-            if t == "jugar":
-                p.jugar_carta(i, int(m["uid"]), m.get("lugar"), m.get("objetivo"))
-            elif t == "atacar":
-                p.atacar(i, int(m["atacante"]), m.get("objetivo"))
-            elif t == "fin_turno":
-                p.terminar_turno(i)
-            else:
-                p.rendirse(i)
+            ACCIONES[t](mesa.partida, mesa.indice(nombre), m)
             await self.publicar(mesa)
             await self.turno_maquina(mesa)
         else:
             raise ErrorJugada("Mensaje desconocido.")
 
+
+def _ent(m: dict, k: str) -> int | None:
+    return None if m.get(k) is None else int(m[k])
+
+
+ACCIONES = {
+    "jugar": lambda p, i, m: p.jugar(i, int(m["uid"]), _ent(m, "sobre")),
+    "incubar": lambda p, i, m: p.incubar(i),
+    "a_batalla": lambda p, i, m: p.a_batalla(i, int(m["pila"])),
+    "girar": lambda p, i, m: p.girar(i, int(m["pila"])),
+    "descartar": lambda p, i, m: p.descartar(i, _ent(m, "uid"), _ent(m, "pila")),
+    "romper_escudo": lambda p, i, m: p.romper_escudo(i),
+    "memoria": lambda p, i, m: p.ajustar_memoria(i, int(m["delta"])),
+    "fin_turno": lambda p, i, m: p.terminar_turno(i),
+    "rendirse": lambda p, i, m: p.rendirse(i),
+}
 
 sala = Sala()
 
@@ -243,7 +255,7 @@ def yo(authorization: str | None = Header(None)):
 
 @app.get("/api/cartas")
 def cartas():
-    return {"cartas": [c.a_dict() for c in CATALOGO.values()], "mazo": MAZO_INICIAL}
+    return {"cartas": [c.a_dict() for c in CATALOGO.values()], "mazo": MAZO_PRINCIPAL, "huevos": MAZO_HUEVOS}
 
 
 # ---------------- WebSocket ----------------
