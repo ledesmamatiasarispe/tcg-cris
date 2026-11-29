@@ -1,0 +1,5 @@
+<resources>
+    <style name="Tema" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#7B3FE4</item>
+    </style>
+</resources>

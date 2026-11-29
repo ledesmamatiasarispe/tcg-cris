@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+server/.venv/
+server/tcg.db
+__pycache__/
+.pytest_cache/
+*.apk
+server/tunel-temporal.log
+server/url-publica.txt
