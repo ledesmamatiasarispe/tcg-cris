@@ -35,7 +35,7 @@ class LobbyActivity : AppCompatActivity() {
             if (buscando) Conexion.enviar("cancelar") else Conexion.enviar("buscar")
         }
         val maquina = p.boton("Mesa de práctica (solo)", Colores.CRIATURA) { Conexion.enviar("practica") }
-        p.boton("Ver las cartas") { startActivity(Intent(this, CartasActivity::class.java)) }
+        p.boton("Álbum de cartas") { startActivity(Intent(this, AlbumActivity::class.java)) }
         p.titulo("Actualizaciones")
         avisoVersion = p.texto("Versión instalada: ${Updater.currentVersionName(this)}.", aviso = true)
         permitir = p.boton("Permitir actualizaciones automáticas", Colores.PRINCIPAL) {

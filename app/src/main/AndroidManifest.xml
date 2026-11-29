@@ -18,7 +18,8 @@
         </activity>
         <activity android:name=".LobbyActivity" />
         <activity android:name=".PartidaActivity" />
-        <activity android:name=".CartasActivity" />
+        <activity android:name=".AlbumActivity" />
+        <activity android:name=".CartaActivity" />
         <receiver android:name=".InstallResultReceiver" android:exported="false" />
     </application>
 </manifest>
