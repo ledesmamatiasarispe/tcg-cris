@@ -145,7 +145,7 @@ class AbanicoCartas(context: Context) : FrameLayout(context) {
         val n = if (cartas.isEmpty()) 5 else cartas.size.coerceAtMost(5)
         val ancho = dp(96)
         for (i in 0 until n) {
-            val v: View = if (cartas.isEmpty()) Dorso(context) else CartaDibujo(context).apply { carta = cartas[i] }
+            val v: View = if (cartas.isEmpty()) DorsoCarta(context) else CartaDibujo(context).apply { carta = cartas[i] }
             v.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             v.elevation = dp(6).toFloat() + i
             addView(v, LayoutParams(ancho, ancho * 88 / 63, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM))
@@ -172,21 +172,23 @@ class AbanicoCartas(context: Context) : FrameLayout(context) {
     override fun onAttachedToWindow() { super.onAttachedToWindow(); animador.start() }
     override fun onDetachedFromWindow() { animador.cancel(); super.onDetachedFromWindow() }
 
-    /** Dorso de carta: violeta con borde dorado y un emblema. */
-    private class Dorso(context: Context) : View(context) {
-        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        override fun onDraw(c: Canvas) {
-            val w = width.toFloat(); val h = height.toFloat(); val r = w * 0.08f
-            p.shader = LinearGradient(0f, 0f, w, h, Color.parseColor("#4A148C"), Color.parseColor("#12005E"), Shader.TileMode.CLAMP)
-            c.drawRoundRect(RectF(0f, 0f, w, h), r, r, p)
-            p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = w * 0.04f; p.color = Portada.ORO
-            c.drawRoundRect(RectF(w * 0.06f, w * 0.06f, w - w * 0.06f, h - w * 0.06f), r * 0.7f, r * 0.7f, p)
-            p.strokeWidth = w * 0.025f
-            c.drawCircle(w / 2, h / 2, w * 0.24f, p)
-            c.drawCircle(w / 2, h / 2, w * 0.14f, p)
-            p.style = Paint.Style.FILL
-            c.drawCircle(w / 2, h / 2, w * 0.05f, p)
-        }
+}
+
+/** Dorso de carta: degradé (violeta de fábrica) con borde dorado y un emblema. */
+class DorsoCarta(context: Context, private val arriba: Int = Color.parseColor("#4A148C"), private val abajo: Int = Color.parseColor("#12005E")) : View(context) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat(); val r = w * 0.08f
+        p.style = Paint.Style.FILL
+        p.shader = LinearGradient(0f, 0f, w, h, arriba, abajo, Shader.TileMode.CLAMP)
+        c.drawRoundRect(RectF(0f, 0f, w, h), r, r, p)
+        p.shader = null; p.style = Paint.Style.STROKE; p.strokeWidth = w * 0.04f; p.color = Portada.ORO
+        c.drawRoundRect(RectF(w * 0.06f, w * 0.06f, w - w * 0.06f, h - w * 0.06f), r * 0.7f, r * 0.7f, p)
+        p.strokeWidth = w * 0.025f
+        c.drawCircle(w / 2, h / 2, w * 0.24f, p)
+        c.drawCircle(w / 2, h / 2, w * 0.14f, p)
+        p.style = Paint.Style.FILL
+        c.drawCircle(w / 2, h / 2, w * 0.05f, p)
     }
 }
 
