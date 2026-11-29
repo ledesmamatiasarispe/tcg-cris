@@ -36,20 +36,12 @@ class LobbyActivity : AppCompatActivity() {
         }
         val maquina = p.boton("Mesa de práctica (solo)", Colores.CRIATURA) { Conexion.enviar("practica") }
         p.boton("Álbum de cartas") { startActivity(Intent(this, AlbumActivity::class.java)) }
-        p.titulo("Actualizaciones")
-        avisoVersion = p.texto("Versión instalada: ${Updater.currentVersionName(this)}.", aviso = true)
+        // Aviso de actualizaciones: solo se ve cuando hay algo que decir (instalando o falta el permiso).
+        avisoVersion = p.texto(aviso = true)
         permitir = p.boton("Permitir actualizaciones automáticas", Colores.PRINCIPAL) {
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
         }
-        p.boton("Buscar actualizaciones") {
-            avisoVersion.text = "Buscando actualizaciones…"
-            lifecycleScope.launch {
-                avisoVersion.text = withContext(Dispatchers.IO) {
-                    try { Updater.checkAndInstall(this@LobbyActivity, force = true) }
-                    catch (e: Exception) { "No pude actualizar: ${e.message}" }
-                } ?: "Ya tenés la última versión."
-            }
-        }
+        p.boton("Opciones") { startActivity(Intent(this, OpcionesActivity::class.java)) }
         if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
 
         p.boton("Cerrar sesión", Colores.GRIS) {
@@ -113,8 +105,8 @@ class LobbyActivity : AppCompatActivity() {
         super.onStart()
         val puede = Updater.canInstall(this)
         permitir.visibility = if (puede) android.view.View.GONE else android.view.View.VISIBLE
-        if (!puede) avisoVersion.text = "Versión instalada: ${Updater.currentVersionName(this)}. " +
-            "Para que se actualice sola, tocá «Permitir actualizaciones automáticas» y activá el permiso."
+        avisoVersion.text = if (puede) "" else
+            "Para que el juego se actualice solo, tocá «Permitir actualizaciones automáticas» y activá el permiso."
         lifecycleScope.launch {
             val r = withContext(Dispatchers.IO) { Updater.quickCheck(this@LobbyActivity) } ?: return@launch
             avisoVersion.text = "Instalando la versión nueva ${r.name}…"

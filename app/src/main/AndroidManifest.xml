@@ -20,6 +20,7 @@
         <activity android:name=".PartidaActivity" />
         <activity android:name=".AlbumActivity" />
         <activity android:name=".CartaActivity" />
+        <activity android:name=".OpcionesActivity" />
         <receiver android:name=".InstallResultReceiver" android:exported="false" />
     </application>
 </manifest>

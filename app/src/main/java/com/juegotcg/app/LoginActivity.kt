@@ -44,12 +44,8 @@ class LoginActivity : AppCompatActivity() {
         botones += p.boton("Crear cuenta nueva") { entrar(crear = true) }
         p.texto("El nombre de usuario lleva de 3 a 20 letras o números. La contraseña, al menos 6 caracteres.")
 
-        p.titulo("Servidor")
-        val servidor = p.campoTexto("Dirección del servidor").apply { setText(sesion.servidor) }
-        botones += p.boton("Guardar dirección del servidor") {
-            sesion.servidor = servidor.text.toString()
-            aviso.text = "Dirección guardada."
-        }
+        p.titulo("")
+        p.boton("Opciones", Colores.GRIS) { startActivity(Intent(this, OpcionesActivity::class.java)) }
 
         // Si ya había una sesión guardada, se entra directo.
         if (sesion.token != null) {

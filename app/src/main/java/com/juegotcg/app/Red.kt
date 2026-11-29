@@ -25,6 +25,12 @@ import java.util.concurrent.TimeUnit
 /** Lo que queda guardado en el teléfono: dirección del servidor, usuario y token de sesión. */
 class Sesion(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("sesion", Context.MODE_PRIVATE)
+
+    init {
+        // La dirección vieja (por Tailscale, solo dentro de casa) se cambia sola por la de fábrica.
+        // Es el mismo servidor, así que la sesión sigue sirviendo.
+        if (prefs.getString("servidor", null) == "http://100.116.77.80:8200") prefs.edit().remove("servidor").apply()
+    }
     var servidor: String
         get() = prefs.getString("servidor", null) ?: BuildConfig.SERVIDOR
         set(v) = prefs.edit().putString("servidor", v.trim().trimEnd('/')).apply()

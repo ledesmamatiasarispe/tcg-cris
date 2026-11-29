@@ -19,11 +19,11 @@ android {
         applicationId = "com.juegotcg.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4"
+        versionCode = 5
+        versionName = "0.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Dirección del servidor por defecto (se puede cambiar en la pantalla de inicio de sesión).
-        buildConfigField("String", "SERVIDOR", "\"http://100.116.77.80:8200\"")
+        buildConfigField("String", "SERVIDOR", "\"https://tcg.fundicionjoseromero.com\"")
     }
     buildFeatures { buildConfig = true }
     signingConfigs {
