@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 
@@ -12,14 +13,24 @@ class LoginActivity : AppCompatActivity() {
     private lateinit var sesion: Sesion
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        delegate.localNightMode = AppCompatDelegate.MODE_NIGHT_YES // la portada siempre es oscura
         super.onCreate(savedInstanceState)
         sesion = Sesion(this)
-        val p = pantalla()
-        p.titulo("Juego TCG", grande = true)
-        val aviso = p.texto(aviso = true)
+        val p = pantallaPortada()
+        p.logo("Juego TCG", "CARTAS · DUELOS · EVOLUCIÓN")
+        val abanico = AbanicoCartas(this)
+        p.addView(abanico)
+        lifecycleScope.launch {
+            // El catálogo es público: con él, el abanico muestra cartas de verdad.
+            runCatching { Api.cargarCatalogo(sesion) }.onSuccess {
+                abanico.mostrar(Catalogo.cartas.values.filter { it.tipo == Carta.Tipo.CRIATURA }.shuffled().take(5))
+            }
+        }
+        val aviso = p.textoClaro(aviso = true, centrado = true)
 
-        val usuario = p.campoTexto("Usuario").apply { setText(sesion.usuario ?: "") }
-        val contrasena = p.campoTexto("Contraseña", contrasena = true)
+        val caja = p.panel()
+        val usuario = caja.campoTexto("Usuario").apply { setText(sesion.usuario ?: "") }
+        val contrasena = caja.campoTexto("Contraseña", contrasena = true)
         val botones = mutableListOf<View>()
 
         fun entrar(crear: Boolean) {
@@ -40,12 +51,11 @@ class LoginActivity : AppCompatActivity() {
             }
         }
 
-        botones += p.boton("Entrar", Colores.PRINCIPAL) { entrar(crear = false) }
-        botones += p.boton("Crear cuenta nueva") { entrar(crear = true) }
-        p.texto("El nombre de usuario lleva de 3 a 20 letras o números. La contraseña, al menos 6 caracteres.")
-
-        p.titulo("")
-        p.boton("Opciones", Colores.GRIS) { startActivity(Intent(this, OpcionesActivity::class.java)) }
+        botones += p.botonEpico("⚔️ Entrar a jugar", Portada.FUEGO) { entrar(crear = false) }
+        botones += p.botonEpico("✨ Crear cuenta nueva", Portada.MAGIA) { entrar(crear = true) }
+        p.textoClaro("El nombre de usuario lleva de 3 a 20 letras o números. La contraseña, al menos 6 caracteres.", centrado = true)
+            .apply { alpha = 0.8f; textSize = 14f }
+        p.botonSuave("⚙️ Opciones") { startActivity(Intent(this, OpcionesActivity::class.java)) }
 
         // Si ya había una sesión guardada, se entra directo.
         if (sesion.token != null) {

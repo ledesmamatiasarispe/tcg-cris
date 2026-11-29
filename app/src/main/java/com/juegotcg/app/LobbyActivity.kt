@@ -10,6 +10,7 @@ import android.widget.TextView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -23,28 +24,37 @@ class LobbyActivity : AppCompatActivity() {
     private lateinit var permitir: com.google.android.material.button.MaterialButton
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        delegate.localNightMode = AppCompatDelegate.MODE_NIGHT_YES // la portada siempre es oscura
         super.onCreate(savedInstanceState)
         sesion = Sesion(this)
-        val p = pantalla()
-        p.titulo("Hola, ${sesion.usuario}", grande = true)
-        val conexion = p.texto(aviso = true)
-        val stats = p.texto()
+        val p = pantallaPortada()
+        p.logo("Juego TCG", "CARTAS · DUELOS · EVOLUCIÓN")
+        val abanico = AbanicoCartas(this)
+        p.addView(abanico)
+
+        val ficha = p.panel()
+        ficha.textoClaro("Hola, ${sesion.usuario}").apply {
+            setTextColor(Portada.ORO); textSize = 22f; typeface = android.graphics.Typeface.DEFAULT_BOLD
+            androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
+        }
+        val conexion = ficha.textoClaro(aviso = true)
+        val stats = ficha.textoClaro()
 
         lateinit var buscar: com.google.android.material.button.MaterialButton
-        buscar = p.boton("Buscar rival en línea", Colores.PRINCIPAL) {
+        buscar = p.botonEpico("⚔️ Buscar rival en línea", Portada.FUEGO) {
             if (buscando) Conexion.enviar("cancelar") else Conexion.enviar("buscar")
         }
-        val maquina = p.boton("Mesa de práctica (solo)", Colores.CRIATURA) { Conexion.enviar("practica") }
-        p.boton("Álbum de cartas") { startActivity(Intent(this, AlbumActivity::class.java)) }
+        val maquina = p.botonEpico("🛡️ Mesa de práctica (solo)", Portada.BOSQUE) { Conexion.enviar("practica") }
+        p.botonEpico("📖 Álbum de cartas", Portada.MAR) { startActivity(Intent(this, AlbumActivity::class.java)) }
         // Aviso de actualizaciones: solo se ve cuando hay algo que decir (instalando o falta el permiso).
-        avisoVersion = p.texto(aviso = true)
-        permitir = p.boton("Permitir actualizaciones automáticas", Colores.PRINCIPAL) {
+        avisoVersion = p.textoClaro(aviso = true)
+        permitir = p.botonEpico("Permitir actualizaciones automáticas", Portada.MAGIA) {
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
         }
-        p.boton("Opciones") { startActivity(Intent(this, OpcionesActivity::class.java)) }
+        p.botonSuave("⚙️ Opciones") { startActivity(Intent(this, OpcionesActivity::class.java)) }
         if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
 
-        p.boton("Cerrar sesión", Colores.GRIS) {
+        p.botonSuave("Cerrar sesión") {
             lifecycleScope.launch {
                 Conexion.desconectar()
                 Api.salir(sesion)
@@ -54,11 +64,14 @@ class LobbyActivity : AppCompatActivity() {
         }
 
         fun actualizarBuscar() {
-            buscar.text = if (buscando) "Cancelar la búsqueda" else "Buscar rival en línea"
+            buscar.text = if (buscando) "✋ Cancelar la búsqueda" else "⚔️ Buscar rival en línea"
         }
 
         lifecycleScope.launch {
-            try { Api.cargarCatalogo(sesion) } catch (e: ErrorServidor) { conexion.text = e.message }
+            try {
+                Api.cargarCatalogo(sesion)
+                abanico.mostrar(Catalogo.cartas.values.filter { it.tipo == Carta.Tipo.CRIATURA }.shuffled().take(5))
+            } catch (e: ErrorServidor) { conexion.text = e.message }
             Conexion.conectar(sesion)
         }
 
@@ -73,6 +86,7 @@ class LobbyActivity : AppCompatActivity() {
                     Conexion.estado.collect { e ->
                         val listo = e == Conexion.Estado.CONECTADO
                         buscar.isEnabled = listo; maquina.isEnabled = listo
+                        buscar.alpha = if (listo) 1f else 0.5f; maquina.alpha = if (listo) 1f else 0.5f
                         conexion.text = when (e) {
                             Conexion.Estado.CONECTADO -> "Conectado."
                             Conexion.Estado.CONECTANDO -> "Conectando con el servidor…"
