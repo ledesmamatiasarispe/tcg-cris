@@ -1,17 +1,26 @@
 package com.juegotcg.app
 
+import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 
-/** Menú principal: buscar rival en línea, jugar contra la máquina, ver las cartas. */
+/** Menú principal: buscar rival en línea, mesa de práctica, ver las cartas, actualizaciones. */
 class LobbyActivity : AppCompatActivity() {
     private lateinit var sesion: Sesion
     private var buscando = false
+    private lateinit var avisoVersion: TextView
+    private lateinit var permitir: com.google.android.material.button.MaterialButton
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,6 +36,22 @@ class LobbyActivity : AppCompatActivity() {
         }
         val maquina = p.boton("Mesa de práctica (solo)", Colores.CRIATURA) { Conexion.enviar("practica") }
         p.boton("Ver las cartas") { startActivity(Intent(this, CartasActivity::class.java)) }
+        p.titulo("Actualizaciones")
+        avisoVersion = p.texto("Versión instalada: ${Updater.currentVersionName(this)}.", aviso = true)
+        permitir = p.boton("Permitir actualizaciones automáticas", Colores.PRINCIPAL) {
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+        }
+        p.boton("Buscar actualizaciones") {
+            avisoVersion.text = "Buscando actualizaciones…"
+            lifecycleScope.launch {
+                avisoVersion.text = withContext(Dispatchers.IO) {
+                    try { Updater.checkAndInstall(this@LobbyActivity, force = true) }
+                    catch (e: Exception) { "No pude actualizar: ${e.message}" }
+                } ?: "Ya tenés la última versión."
+            }
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+
         p.boton("Cerrar sesión", Colores.GRIS) {
             lifecycleScope.launch {
                 Conexion.desconectar()
@@ -80,6 +105,21 @@ class LobbyActivity : AppCompatActivity() {
                     }
                 }
             }
+        }
+    }
+
+    /** Al volver al menú: revisa (como mucho cada 15 minutos) si hay versión nueva y la instala. */
+    override fun onStart() {
+        super.onStart()
+        val puede = Updater.canInstall(this)
+        permitir.visibility = if (puede) android.view.View.GONE else android.view.View.VISIBLE
+        if (!puede) avisoVersion.text = "Versión instalada: ${Updater.currentVersionName(this)}. " +
+            "Para que se actualice sola, tocá «Permitir actualizaciones automáticas» y activá el permiso."
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) { Updater.quickCheck(this@LobbyActivity) } ?: return@launch
+            avisoVersion.text = "Instalando la versión nueva ${r.name}…"
+            try { withContext(Dispatchers.IO) { Updater.installRelease(this@LobbyActivity, r) } }
+            catch (e: Exception) { avisoVersion.text = "No pude actualizar: ${e.message}" }
         }
     }
 }

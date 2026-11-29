@@ -1,5 +1,14 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
+}
+
+// Clave permanente de firma: vive FUERA del repositorio (~/.android-keys). Sin ella no se pueden
+// publicar actualizaciones que los teléfonos acepten.
+val signingProps = Properties().apply {
+    val f = file(System.getProperty("user.home") + "/.android-keys/juegotcg.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
 }
 
 android {
@@ -10,17 +19,27 @@ android {
         applicationId = "com.juegotcg.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Dirección del servidor por defecto (se puede cambiar en la pantalla de inicio de sesión).
         buildConfigField("String", "SERVIDOR", "\"http://100.116.77.80:8200\"")
     }
     buildFeatures { buildConfig = true }
+    signingConfigs {
+        create("permanente") {
+            if (signingProps.isNotEmpty()) {
+                storeFile = file(signingProps.getProperty("storeFile"))
+                storePassword = signingProps.getProperty("storePassword")
+                keyAlias = signingProps.getProperty("keyAlias")
+                keyPassword = signingProps.getProperty("keyPassword")
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (signingProps.isNotEmpty()) "permanente" else "debug")
         }
     }
     compileOptions {
