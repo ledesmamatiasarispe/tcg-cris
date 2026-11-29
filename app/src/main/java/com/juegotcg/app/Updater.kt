@@ -73,10 +73,22 @@ object Updater {
     }
 
     /** Descarga e instala una versión (bloquea). */
-    fun installRelease(ctx: Context, r: Release) {
-        val apk = File(ctx.cacheDir, "actualizacion.apk")
-        download(r.apkUrl, apk)
-        install(ctx, apk)
+    /** Una sola descarga e instalación a la vez (si no, dos descargas pisan el mismo archivo). */
+    private val ocupado = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Descarga e instala una versión (bloquea). Devuelve false si ya había una en curso. */
+    fun installRelease(ctx: Context, r: Release): Boolean {
+        if (!ocupado.compareAndSet(false, true)) return false
+        val apk = File(ctx.cacheDir, "actualizacion-${r.versionCode}-${System.nanoTime()}.apk")
+        try {
+            ctx.cacheDir.listFiles { f -> f.name.startsWith("actualizacion") }?.forEach { it.delete() }
+            download(r.apkUrl, apk)
+            install(ctx, apk)
+            return true
+        } finally {
+            apk.delete()
+            ocupado.set(false)
+        }
     }
 
     /**
@@ -95,7 +107,7 @@ object Updater {
             notify(ctx, "Hay una versión nueva", "Abrí Juego TCG y tocá «Permitir actualizaciones automáticas».", null)
             return "Hay una versión nueva, pero falta el permiso para instalarla. Tocá «Permitir actualizaciones automáticas»."
         }
-        installRelease(ctx, r)
+        if (!installRelease(ctx, r)) return "Ya se está descargando la versión ${r.name}. Esperá un momento."
         return "Instalando la versión ${r.name}…"
     }
 
@@ -109,7 +121,13 @@ object Updater {
             try {
                 when (c.responseCode) {
                     in 300..399 -> { u = URL(u, c.getHeaderField("Location")); return@repeat }
-                    200 -> { c.inputStream.use { i -> dest.outputStream().use { i.copyTo(it) } }; return }
+                    200 -> {
+                        val esperado = c.contentLengthLong
+                        c.inputStream.use { i -> dest.outputStream().use { i.copyTo(it) } }
+                        if (esperado > 0 && dest.length() != esperado)
+                            throw IllegalStateException("la descarga quedó incompleta")
+                        return
+                    }
                     else -> throw IllegalStateException("descarga: HTTP ${c.responseCode}")
                 }
             } finally { c.disconnect() }
@@ -159,6 +177,7 @@ class InstallResultReceiver : BroadcastReceiver() {
             else -> {
                 val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "error"
                 Log.w("Updater", "No se pudo actualizar: $msg")
+                Updater.notify(ctx, "No se pudo actualizar", "Abrí Juego TCG y tocá «Buscar actualizaciones» para reintentar.", null)
             }
         }
     }

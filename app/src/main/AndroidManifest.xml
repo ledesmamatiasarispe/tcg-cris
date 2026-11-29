@@ -16,7 +16,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".LobbyActivity" />
+        <activity android:name=".LobbyActivity" android:launchMode="singleTask" />
         <activity android:name=".PartidaActivity" />
         <activity android:name=".AlbumActivity" />
         <activity android:name=".CartaActivity" />
